@@ -7,13 +7,16 @@ Two sources, because neither is complete alone:
   areas and blueprints, but it doesn't look inside templates.
 - A text scan of every automation and script config, which also finds the
   entity in templates such as {{ states('sensor.x') }} and in variables.
+- The same scan over every dashboard's cards and badges.
 
-Read-only: `search/related`, `automation/config`, `script/config`, and the
-device and area registry lists, plus GET /api/states.
+Read-only: `search/related`, `automation/config`, `script/config`,
+`lovelace/dashboards/list`, `lovelace/config`, and the device and area
+registry lists, plus GET /api/states.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -71,6 +74,62 @@ def _place(path: list[str], template: bool) -> str:
     return f"{label} ({where})" if where else label
 
 
+def scan_dashboard(config: dict[str, Any], entity_id: str) -> list[str]:
+    """Where in a dashboard the entity appears, e.g. "Office › section Heating:
+    thermostat card" or "Home: badge". In order of first appearance."""
+    pat = _pattern(entity_id)
+    places: dict[str, None] = {}
+
+    def card_label(card: dict[str, Any], template: bool) -> str:
+        kind = str(card.get("type", "card")).removeprefix("custom:").removesuffix("-card")
+        title = card.get("title") or card.get("heading")
+        label = f"{kind} card" + (f' "{title}"' if isinstance(title, str) and title else "")
+        return f"template in {label}" if template else label
+
+    def walk(obj: Any, where: str, card: dict[str, Any] | None) -> None:
+        if isinstance(obj, dict):
+            if "type" in obj:   # nested cards (stacks, conditionals) name the innermost card
+                card = obj
+            for k, v in obj.items():
+                if isinstance(k, str) and pat.search(k):
+                    places.setdefault(f"{where}: {card_label(card, False) if card else 'config'}")
+                walk(v, where, card)
+        elif isinstance(obj, list):
+            for v in obj:
+                walk(v, where, card)
+        elif isinstance(obj, str) and pat.search(obj):
+            template = bool(_TEMPLATE.search(obj))
+            places.setdefault(f"{where}: {card_label(card, template) if card else 'config'}")
+
+    for i, view in enumerate(config.get("views") or []):
+        if not isinstance(view, dict):
+            continue
+        vname = str(view.get("title") or view.get("path") or f"view {i + 1}")
+        for badge in view.get("badges") or []:
+            text = json.dumps(badge)
+            if pat.search(text):
+                places.setdefault(f"{vname}: {'template in badge' if _TEMPLATE.search(text) else 'badge'}")
+        for card in view.get("cards") or []:
+            walk(card, vname, None)
+        for j, section in enumerate(view.get("sections") or []):
+            if not isinstance(section, dict):
+                continue
+            heading = next((c.get("heading") for c in section.get("cards") or []
+                            if isinstance(c, dict) and c.get("type") == "heading"), None)
+            sname = f"{vname} › section {heading or j + 1}"
+            for card in section.get("cards") or []:
+                walk(card, sname, None)
+    return list(places)
+
+
+@dataclass
+class Dashboard:
+    title: str
+    url_path: str | None          # None is the default dashboard
+    config: dict[str, Any] | None  # None when it couldn't be read
+    generated: bool = False        # auto-generated (no stored config, or a strategy)
+
+
 @dataclass
 class Lookup:
     """Everything fetched from HA for one search; render() needs nothing else."""
@@ -82,6 +141,7 @@ class Lookup:
     unreadable: list[str] = field(default_factory=list)          # configs that couldn't be fetched
     devices: list[dict[str, Any]] = field(default_factory=list)
     areas: list[dict[str, Any]] = field(default_factory=list)
+    dashboards: list[Dashboard] | None = None  # None when dashboards weren't searched
     notes: list[str] = field(default_factory=list)
 
 
@@ -105,12 +165,32 @@ def fetch(settings: HASettings, entity_id: str) -> Lookup:
                 look.configs[eid] = ws.call(f"{domain}/config", entity_id=eid).get("config")
             except RuntimeError:
                 look.unreadable.append(eid)
+        look.dashboards = fetch_dashboards(ws, look)
         if any(look.related.get(k) for k in ("device", "area")):
             look.devices = _try(look, "device names", ws.call, [], "config/device_registry/list")
             look.areas = _try(look, "area names", ws.call, [], "config/area_registry/list")
     finally:
         ws.close()
     return look
+
+
+def fetch_dashboards(ws: HAWebSocket, look: Lookup) -> list[Dashboard] | None:
+    listed = _try(look, "dashboards", ws.call, None, "lovelace/dashboards/list")
+    if listed is None:
+        return None
+    wanted = [("Overview", None)] + [(d.get("title") or d.get("url_path") or "?", d.get("url_path"))
+                                     for d in listed]
+    out = []
+    for title, url_path in wanted:
+        try:
+            config = ws.call("lovelace/config", url_path=url_path)
+        except RuntimeError as err:
+            # The default dashboard has no stored config until someone takes control of it.
+            out.append(Dashboard(title, url_path, None, generated="config_not_found" in str(err)))
+            continue
+        generated = isinstance(config, dict) and "strategy" in config and not config.get("views")
+        out.append(Dashboard(title, url_path, config if isinstance(config, dict) else None, generated))
+    return out
 
 
 def _try(look: Lookup, what: str, fn: Callable[..., Any], default: Any, *args: Any,
@@ -188,17 +268,45 @@ def render(look: Lookup) -> str:
     if lines:
         out += ["", "## Also related in Home Assistant", *lines]
 
+    if look.dashboards is not None:
+        hits = []
+        for d in look.dashboards:
+            if d.config is None or d.generated:
+                continue
+            places = scan_dashboard(d.config, target)
+            if places:
+                shown = ", ".join(places[:MAX_PLACES])
+                if len(places) > MAX_PLACES:
+                    shown += f", +{len(places) - MAX_PLACES} more"
+                where = f"/{d.url_path}" if d.url_path else "default"
+                hits.append(f"- {d.title} ({where}): {shown}")
+        out += ["", f"## Dashboards ({len(hits)})", *(hits or ["- none"])]
+
     n_auto = sum(1 for e in look.configs if e.startswith("automation."))
     n_script = len(look.configs) - n_auto
     out += ["", "## Searched",
             f"- {n_auto} automation and {n_script} script configs, including templates",
             "- HA's related search (scenes, groups, devices, areas, blueprints)"]
+    not_searched = []
+    if look.dashboards is not None:
+        scanned = [d for d in look.dashboards if d.config is not None and not d.generated]
+        generated = [d.title for d in look.dashboards if d.generated]
+        failed = [d.title for d in look.dashboards if d.config is None and not d.generated]
+        out.append(f"- {len(scanned)} dashboards (cards and badges, including templates)")
+        if generated:
+            not_searched.append(f"- {len(generated)} dashboards generated automatically, with no "
+                                f"cards to search: {', '.join(generated)}")
+        if failed:
+            out.append(f"- could not read {len(failed)} dashboards: {', '.join(failed)}")
+    else:
+        not_searched.append("- dashboards")
     if look.unreadable:
         out.append(f"- could not read {len(look.unreadable)} configs: {', '.join(sorted(look.unreadable))}")
     out += [f"- {n}" for n in look.notes]
-    out += ["", "## Not searched",
-            "- dashboards, and YAML-only definitions such as template sensors in configuration.yaml",
-            "- entity IDs assembled inside templates, e.g. 'sensor.' ~ room ~ '_temp'"]
+    out += ["", "## Not searched", *not_searched,
+            "- YAML-only definitions such as template sensors in configuration.yaml",
+            "- entity IDs assembled inside templates, e.g. 'sensor.' ~ room ~ '_temp'",
+            "- custom card code (only the cards' settings in each dashboard)"]
     return "\n".join(out) + "\n"
 
 

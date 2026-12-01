@@ -34,6 +34,33 @@ CONFIGS = {
 }
 
 
+CLIMATE_DASHBOARD = {
+    "views": [
+        {"title": "Office", "badges": [TARGET, {"entity": "sensor.fake_office_temp_2"}],
+         "cards": [{"type": "vertical-stack", "cards": [
+             {"type": "thermostat", "entity": "climate.fake_office"},
+             {"type": "entities", "title": "Sensors", "entities": [{"entity": TARGET}]}]}]},
+        {"path": "notes", "sections": [
+            {"type": "grid", "cards": [
+                {"type": "heading", "heading": "Heating"},
+                {"type": "markdown", "content": "Now {{ states('sensor.fake_office_temp') }}"}]}]},
+        {"title": "Other", "cards": [{"type": "custom:mushroom-entity-card",
+                                      "entity": "sensor.fake_office_temp_2"}]},
+    ]
+}
+
+
+def test_scan_dashboard_labels_view_section_and_card():
+    assert references.scan_dashboard(CLIMATE_DASHBOARD, TARGET) == [
+        "Office: badge",
+        'Office: entities card "Sensors"',
+        "notes › section Heating: template in markdown card",
+    ]
+    assert references.scan_dashboard(CLIMATE_DASHBOARD, "climate.fake_office") == [
+        "Office: thermostat card"]
+    assert references.scan_dashboard({"strategy": {"type": "map"}}, TARGET) == []
+
+
 def test_scan_config_places_and_whole_ids_only():
     assert scan_config(CONFIGS["automation.fake_heat"], TARGET) == [
         "trigger (triggers/0)", "condition (conditions/0)"]
@@ -69,7 +96,7 @@ def test_render_merges_scan_and_ha_search():
     assert "- Device: Office Sensor (area Office)" in text
     assert "- Scenes: scene.fake_evening" in text
     assert "could not read 1 configs: automation.fake_broken" in text
-    assert "## Not searched" in text
+    assert "## Not searched\n- dashboards\n" in text  # dashboards=None: not fetched
 
 
 def test_render_flags_missing_entity():
@@ -106,6 +133,15 @@ class FakeWS:
             if fields["entity_id"] == "automation.fake_broken":
                 raise RuntimeError("automation/config failed: not_found")
             return {"config": CONFIGS.get(fields["entity_id"], {})}
+        if msg_type == "lovelace/dashboards/list":
+            return [{"title": "Climate", "url_path": "dashboard-climate"},
+                    {"title": "Map", "url_path": "map"}]
+        if msg_type == "lovelace/config":
+            if fields["url_path"] is None:
+                raise RuntimeError("lovelace/config failed: {'code': 'config_not_found'}")
+            if fields["url_path"] == "map":
+                return {"strategy": {"type": "map"}}
+            return CLIMATE_DASHBOARD
         raise AssertionError(f"unexpected call {msg_type}")
 
     def close(self):
@@ -120,6 +156,13 @@ def test_fetch_reads_every_config_and_skips_failures(monkeypatch):
     assert look.unreadable == ["automation.fake_broken"]
     assert set(look.configs) == set(CONFIGS)
     assert "config/device_registry/list" not in FakeWS.calls  # no device or area in the result
+    assert [(d.title, d.generated, d.config is not None) for d in look.dashboards] == [
+        ("Overview", True, False), ("Climate", False, True), ("Map", True, True)]
+    text = render(look)
+    assert ('## Dashboards (1)\n- Climate (/dashboard-climate): Office: badge, '
+            'Office: entities card "Sensors", notes › section Heating: template in markdown card') in text
+    assert "- 1 dashboards (cards and badges, including templates)" in text
+    assert "- 2 dashboards generated automatically, with no cards to search: Overview, Map" in text
 
 
 def test_tool_validates_input():

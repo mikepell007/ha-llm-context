@@ -21,8 +21,10 @@ mcpo. Update this file as the layout changes.
 - `src/ha_llm_context/pipeline.py`: entity search and collect-then-condense in one
   call; used by the CLI and by `tools.py`
 - `src/ha_llm_context/references.py`: what refers to one entity: HA's
-  `search/related` plus a scan of every automation and script config (which
-  also catches templates); fetch and render are separate so tests need no HA
+  `search/related` plus a scan of every automation and script config and every
+  dashboard (`lovelace/config`), which also catches templates; fetch and render
+  are separate so tests need no HA. Auto-generated dashboards (no stored config,
+  or only a `strategy`) have nothing to scan and are listed as such.
 - `src/ha_llm_context/tools.py`: the three model-facing tools (names, descriptions,
   parameter text, defaults, error handling) shared by both front ends below
 - `src/ha_llm_context/mcp_server.py`: MCP server (stdio, or streamable HTTP at

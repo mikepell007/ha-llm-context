@@ -1,7 +1,7 @@
 """
 title: Home Assistant Timeline
-description: Read-only troubleshooting for Home Assistant. Finds entities, lists everything that refers to an entity, and returns a condensed timeline of state changes, automation runs, logbook entries, and errors. It cannot create, change, or run Home Assistant automations or devices.
-version: 0.4.0
+description: Read-only troubleshooting for Home Assistant. Finds entities, lists everything that refers to an entity (including dashboards), and returns a condensed timeline of state changes, automation runs, logbook entries, and errors. It cannot create, change, or run Home Assistant automations or devices.
+version: 0.5.0
 license: MIT
 requirements: ha-llm-context @ https://github.com/mikepell007/ha-llm-context/archive/refs/heads/main.zip
 """
@@ -106,12 +106,13 @@ class Tools:
         """
         Find everything in Home Assistant that refers to one entity: automations
         and scripts (including references inside templates and variables),
-        scenes, groups, and its device, area and integration. Use it when the user
+        dashboards (cards and badges), scenes, groups, and its device, area and
+        integration. Use it when the user
         asks where an entity is used, what would be affected by changing or
         removing it, or which automations might have changed it. Read-only: it
         cannot create or change anything in Home Assistant.
         :param entity_id: One exact entity ID, e.g. "sensor.office_temperature". Use find_home_assistant_entities first if you only have a name.
-        :return: Each automation and script that refers to the entity and where (trigger, condition, action, template), then other related items, then what was and wasn't searched.
+        :return: Each automation and script that refers to the entity and where (trigger, condition, action, template), each dashboard and the card it's on, then other related items, then what was and wasn't searched.
         """
         from ha_llm_context import tools
 

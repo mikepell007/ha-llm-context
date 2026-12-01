@@ -52,8 +52,9 @@ ha-llm-context condense out/<timestamp> --print          # writes timeline.txt
 ha-llm-context ask out/<timestamp> -q "..."              # uses timeline.txt
 ```
 
-To see everything that refers to an entity (automations and scripts,
-including inside templates, plus scenes, groups, its device and area):
+To see everything that refers to an entity (automations, scripts and
+dashboard cards, including inside templates, plus scenes, groups, its device
+and area):
 
 ```sh
 ha-llm-context refs sensor.office_temperature

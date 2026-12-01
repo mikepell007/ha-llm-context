@@ -42,7 +42,8 @@ REFS_NAME = "find_home_assistant_references"
 REFS_DESCRIPTION = (
     "Find everything in Home Assistant that refers to one entity: automations "
     "and scripts (including references inside templates and variables), "
-    "scenes, groups, and its device, area and integration. Use it when the user "
+    "dashboards (cards and badges), scenes, groups, and its device, area and "
+    "integration. Use it when the user "
     "asks where an entity is used, what would be affected by changing or "
     "removing it, or which automations might have changed it. Read-only: it "
     "cannot create or change anything in Home Assistant."
@@ -52,8 +53,8 @@ REFS_PARAMS = {
                  "find_home_assistant_entities first if you only have a name.",
 }
 REFS_RETURNS = ("Each automation and script that refers to the entity and where "
-                "(trigger, condition, action, template), then other related items, "
-                "then what was and wasn't searched.")
+                "(trigger, condition, action, template), each dashboard and the card "
+                "it's on, then other related items, then what was and wasn't searched.")
 
 TIMELINE_NAME = "get_home_assistant_timeline"
 TIMELINE_DESCRIPTION = (
